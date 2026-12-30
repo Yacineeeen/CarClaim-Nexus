@@ -1,0 +1,383 @@
+{
+  "name": "Nexus CarClaim AI - Master Workflow Unifie",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "carclaim",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "148b934a-5732-4098-8b08-da12fa36559d",
+      "name": "Webhook Entree Nexus",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 200],
+      "webhookId": "82913b8c-471f-4325-9d8b-6308cb552cc7"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ !!($json.body && $json.body.question && !$binary.file) }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "e1f2a3b4-5678-4901-abcd-ef0123456789",
+      "name": "Aiguillage Type Requete",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [240, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5000/qa",
+        "sendBody": true,
+        "contentType": "json",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "question",
+              "value": "={{ $json.body.question }}"
+            },
+            {
+              "name": "claim_context",
+              "value": "={{ $json.body.claim_context || {} }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "c62b9a78-4389-4e01-9032-1b84df927891",
+      "name": "Appel QA RAG Colab",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 360]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ !!$binary.file }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "3841ffd2-117a-4e63-8364-2baf9ac77dec",
+      "name": "Validation Fichier Constat",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [520, 80]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5000/claim",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "file"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "photo1",
+              "inputDataFieldName": "photo1"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "photo2",
+              "inputDataFieldName": "photo2"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "photo3",
+              "inputDataFieldName": "photo3"
+            },
+            {
+              "name": "description",
+              "value": "={{ $json.body.description || '' }}"
+            },
+            {
+              "name": "claim_id",
+              "value": "={{ $json.body.claim_id || '' }}"
+            },
+            {
+              "name": "formule",
+              "value": "={{ $json.body.formule || 'confort' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "id": "99932068-dc24-48cd-8390-1bf55e8c1a33",
+      "name": "Appel Orchestrateur Colab",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [780, 40]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const item = $input.first().json;\nconst syn = item.synthesis || {};\nconst doc = item.document || {};\nconst facts = doc.output || doc.donut_output || {};\nconst parties = facts.parties || {};\nconst vis = item.vision || {};\nconst rag = item.rag || {};\nconst cov = rag.coverage || {};\n\nconst labels = {\n  standard_processing: 'Traitement standard',\n  human_review: 'Revue humaine',\n  expert_review: 'Revue par un expert'\n};\n\nconst vehA = parties.A || {};\nconst vehB = parties.B || {};\nconst loc = facts.location || {};\n\nreturn [{\n  json: {\n    claim_id: item.claim_id,\n    routage: syn.routing || 'human_review',\n    routage_libelle: syn.routing_label || labels[syn.routing] || syn.routing,\n    confiance_indicative: syn.confidence_indicative || 0.8,\n    motifs: syn.reasons || [],\n    incoherences_detectees: syn.cross_check_issues || [],\n    explication: syn.explanation || cov.justification || '',\n    vision: {\n      statut: vis.status,\n      zone_dommage: vis.damage_area,\n      type_dommage: vis.damage_type,\n      gravite: vis.severity,\n      confiance: vis.confidence,\n      indices: vis.evidence,\n      nombre_photos: vis.images_analyzed || 0,\n      dommages_confirmes: (vis.summary && vis.summary.confirmed_damages) || []\n    },\n    document: {\n      date: facts.accident_date,\n      heure: facts.accident_time,\n      lieu: [loc.street, loc.city].filter(Boolean).join(', '),\n      type: facts.accident_type,\n      blesses: facts.injuries_reported,\n      observations: facts.observations,\n      conducteur_A: vehA.driver_name,\n      plaque_A: vehA.plate,\n      dommage_A: vehA.apparent_damage,\n      conducteur_B: vehB.driver_name,\n      plaque_B: vehB.plate,\n      dommage_B: vehB.apparent_damage,\n      score_lecture: doc.score,\n      source_lecture: doc.source,\n      a_revoir: doc.needs_review\n    },\n    rag_v2: {\n      schema_version: rag.schema_version || 'rag.v2',\n      statut_couverture: cov.statut || 'non_determinable',\n      garantie_retenue: cov.garantie || 'N/A',\n      justification: cov.justification || '',\n      exclusions_a_verifier: cov.exclusions_a_verifier || [],\n      confiance_rag: cov.confiance || 'moyenne',\n      citations_certifiees: rag.citations || [],\n      citations_rejetees: rag.citations_rejected || []\n    },\n    clauses_contrat: (rag.passages || []).map(p => ({\n      article: p.article_id,\n      titre: p.clause_title,\n      score: p.rrf_score || p.score,\n      extrait: p.excerpt || p.text\n    })),\n    duree_traitement_secondes: item.seconds || 0,\n    trace: item.trace || []\n  }\n}];"
+      },
+      "id": "a27851f5-aac0-4b44-8d08-7bab9836d789",
+      "name": "Formateur & Agregateur RAG V2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1040, 40]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.routage }}",
+              "value2": "expert_review"
+            }
+          ]
+        }
+      },
+      "id": "2fcd1e15-5b40-4fd5-b281-17ac673febfe",
+      "name": "Aiguillage Expert ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1280, 40]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.routage }}",
+              "value2": "human_review"
+            }
+          ]
+        }
+      },
+      "id": "fcdf7c1e-1c54-4832-b86b-2aa966d5d72f",
+      "name": "Aiguillage Revue Humaine ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1480, 140]
+    },
+    {
+      "parameters": {},
+      "id": "72be4c3c-c67e-4cb2-873c-2814135257f9",
+      "name": "Alerte Expert",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1680, 0]
+    },
+    {
+      "parameters": {},
+      "id": "0c0d4f68-e90f-4877-b01f-09d1dfbac851",
+      "name": "Alerte Gestionnaire",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1680, 120]
+    },
+    {
+      "parameters": {},
+      "id": "7d747c0f-4702-45f3-a7e8-b2e2a38fbcd8",
+      "name": "Validation Traitement Standard",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1680, 240]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "bc036f51-0b0d-408a-9797-842a131d1c58",
+      "name": "Reponse Webhook Finale",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1960, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"status\":\"incomplete\",\"message\":\"Dossier incomplet : veuillez ajouter le constat dans le champ file.\"}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "9c7fcc22-a8c6-4a22-bbe4-dcc5976adb6d",
+      "name": "Demande de Complement",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [780, 220]
+    }
+  ],
+  "connections": {
+    "Webhook Entree Nexus": {
+      "main": [
+        [
+          {
+            "node": "Aiguillage Type Requete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aiguillage Type Requete": {
+      "main": [
+        [
+          {
+            "node": "Appel QA RAG Colab",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Validation Fichier Constat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Appel QA RAG Colab": {
+      "main": [
+        [
+          {
+            "node": "Reponse Webhook Finale",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validation Fichier Constat": {
+      "main": [
+        [
+          {
+            "node": "Appel Orchestrateur Colab",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Demande de Complement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Appel Orchestrateur Colab": {
+      "main": [
+        [
+          {
+            "node": "Formateur & Agregateur RAG V2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formateur & Agregateur RAG V2": {
+      "main": [
+        [
+          {
+            "node": "Aiguillage Expert ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aiguillage Expert ?": {
+      "main": [
+        [
+          {
+            "node": "Alerte Expert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aiguillage Revue Humaine ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aiguillage Revue Humaine ?": {
+      "main": [
+        [
+          {
+            "node": "Alerte Gestionnaire",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Validation Traitement Standard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alerte Expert": {
+      "main": [
+        [
+          {
+            "node": "Reponse Webhook Finale",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alerte Gestionnaire": {
+      "main": [
+        [
+          {
+            "node": "Reponse Webhook Finale",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validation Traitement Standard": {
+      "main": [
+        [
+          {
+            "node": "Reponse Webhook Finale",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
